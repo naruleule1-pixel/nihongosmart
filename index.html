@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>NihongoSmart — Online</title>
+  <style>
+    :root{--red:#e60012;--sakura:#ffe6ea;--card:#fff;--muted:#666;--radius:14px}
+    *{box-sizing:border-box} body{font-family:"Noto Sans JP",system-ui,Arial;margin:0;background:linear-gradient(180deg,#fff8f9,#fff);color:#111}
+    header{background:var(--red);color:#fff;padding:18px 20px;text-align:center;font-weight:700}
+    main{max-width:900px;margin:24px auto;padding:20px}
+    .card{background:var(--card);border-radius:var(--radius);box-shadow:0 6px 30px rgba(0,0,0,0.06);padding:18px}
+    textarea{width:100%;min-height:120px;border-radius:12px;border:1px solid #e9e0e0;padding:12px;font-size:16px;resize:vertical}
+    .controls{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+    button{background:var(--red);color:white;border:none;padding:10px 14px;border-radius:10px;cursor:pointer}
+    button.secondary{background:#fff;border:1px solid #eee;color:var(--red)}
+    .result-grid{display:grid;grid-template-columns:1fr;gap:12px;margin-top:16px}
+    @media(min-width:900px){.result-grid{grid-template-columns:1fr 1fr}}
+    .result-section{background:var(--sakura);border-left:6px solid var(--red);padding:12px;border-radius:10px}
+    h2{margin:0 0 6px 0;color:var(--red);font-size:16px}
+    pre{white-space:pre-wrap;font-family:inherit;background:transparent;border-radius:8px}
+    .meta{font-size:13px;color:var(--muted);margin-top:6px}
+    .play-btn{background:none;border:none;cursor:pointer;font-size:1.1rem;margin-left:8px}
+  </style>
+</head>
+<body>
+  <header>🌸 NihongoSmart — Online (Public)</header>
+  <main>
+    <div class="card">
+      <label for="text">Masukkan teks Jepang (boleh beberapa kalimat):</label>
+      <textarea id="text" placeholder="例: お手数をお掛けしてすみませんでした。ご指摘ありがとうございました。"></textarea>
+      <div class="controls">
+        <button id="translateBtn">Terjemahkan & Jelaskan</button>
+        <button id="clearBtn" class="secondary">Clear</button>
+        <button id="exampleBtn" class="secondary">Contoh</button>
+      </div>
+      <div id="status" class="meta" style="margin-top:10px"></div>
+      <div id="results" style="margin-top:12px"></div>
+    </div>
+  </main>
+  <footer style="text-align:center;color:#666;font-size:13px;margin-top:20px">Hosted demo: server-side OpenAI key is required (set by deployer). Not storing user keys.</footer>
+
+<script>
+const el = id => document.getElementById(id)
+const status = el('status')
+const results = el('results')
+
+function setStatus(t){ status.textContent = t }
+
+function splitSentences(text){
+  const parts = text.split(/(?<=。|！|!|？|\?|\n)/).map(s=>s.trim()).filter(Boolean)
+  return parts.length ? parts : [text.trim()]
+}
+
+function speak(text, lang='ja-JP'){
+  if(!('speechSynthesis' in window)){ alert('TTS tidak didukung pada browser ini.'); return }
+  window.speechSynthesis.cancel()
+  const u = new SpeechSynthesisUtterance(text)
+  u.lang = lang
+  window.speechSynthesis.speak(u)
+}
+
+function render(resultsArr){
+  results.innerHTML = ''
+  resultsArr.forEach((it, idx)=>{
+    const div = document.createElement('div')
+    div.className = 'card'
+    div.innerHTML = `
+      <div class="result-section"><h2>Kalimat ${idx+1}</h2><div class="meta">${escape(it.sentence)}</div></div>
+      <div style="height:12px"></div>
+      <div class="result-section"><h2>Arti (Indonesia)</h2><pre>${escape(it.translation)}</pre></div>
+      <div class="result-section"><h2>Cara Baca (Hiragana) <button class="play-btn" data-speak="${escapeAttr(it.hiragana)}">🔊</button></h2><div>${escape(it.hiragana)}<div class="meta">Romaji: ${escape(it.romaji || '')}</div></div></div>
+      <div class="result-section"><h2>Penjelasan Grammar</h2><pre>${escape(it.grammar_explanation)}</pre></div>
+      <div class="result-section"><h2>Breakdown Per-Kata</h2><div>${(it.breakdown||[]).map(b=>`<div style="margin-bottom:8px"><strong>${escape(b.surface)}</strong> (${escape(b.reading||'')}) — ${escape(b.meaning||'')} ${b.grammar_note?'<div class="meta">Note: '+escape(b.grammar_note)+'</div>':''}</div>`).join('')}</div></div>
+      <div class="result-section"><h2>Contoh Tambahan</h2><div>${(it.examples||[]).map(e=>`<div><div>${escape(e.japanese)}</div><div class="meta">${escape(e.indonesian)}</div></div>`).join('<hr/>')}</div></div>
+    `
+    results.appendChild(div)
+    const btn = div.querySelector('.play-btn')
+    if(btn) btn.addEventListener('click', ()=> speak(btn.getAttribute('data-speak') || it.hiragana || it.sentence))
+  })
+}
+
+function escape(s){ if(!s) return ''; return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;') }
+function escapeAttr(s){ return (s||'').replaceAll('"','&quot;').replaceAll("'",'&#39;') }
+
+document.getElementById('exampleBtn').onclick = ()=> el('text').value = 'お手数をお掛けしてすみませんでした。ご指摘ありがとうございました。'
+document.getElementById('clearBtn').onclick = ()=> { el('text').value=''; results.innerHTML=''; status.textContent='' }
+
+document.getElementById('translateBtn').onclick = async ()=>{
+  const text = el('text').value.trim()
+  if(!text){ alert('Masukkan teks Jepang terlebih dahulu'); return }
+  setStatus('Menghubungi server...')
+
+  try{
+    const res = await fetch('/api/translate', {
+      method:'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ text })
+    })
+    if(!res.ok){
+      const t = await res.text()
+      throw new Error('Server error: ' + res.status + ' ' + t)
+    }
+    const data = await res.json()
+    if(Array.isArray(data)) render(data)
+    else if(Array.isArray(data.result)) render(data.result)
+    else render(data)
+    setStatus('Selesai')
+  }catch(err){
+    console.error(err)
+    setStatus('Gagal: ' + err.message)
+    alert('Error: ' + err.message)
+  }
+}
+</script>
+</body>
+</html>
